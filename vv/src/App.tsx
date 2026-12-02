@@ -714,7 +714,7 @@ export default function App() {
         {activeTab === 'aberto' && (
           <div className="lg:flex lg:items-start lg:gap-5">
           {/* Menu lateral: baixar relatórios */}
-          <aside className="lg:w-60 lg:shrink-0 lg:sticky lg:top-20 mb-3 lg:mb-0 bg-white rounded-2xl border border-slate-200 shadow-2xs p-3">
+          <aside className="lg:w-60 lg:shrink-0 lg:sticky lg:top-20 lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto mb-3 lg:mb-0 bg-white rounded-2xl border border-slate-200 shadow-2xs p-3">
             <h3 className="text-[11px] font-black uppercase tracking-wider text-slate-500 px-1 mb-2">Baixar relatórios</h3>
             <div className="grid grid-cols-2 lg:grid-cols-1 gap-2">
               <button onClick={handleQuickDownloadBothReports} disabled={downloadingBothReports} className="text-left px-3 py-2.5 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 rounded-xl font-bold text-xs flex items-center gap-2 cursor-pointer" title="Baixa 3 relatórios: 1 pedido + selecionadas, 2 ou mais pedidos e boletos em atraso">
