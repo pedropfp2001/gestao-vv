@@ -629,11 +629,15 @@ export async function generateExtratoClientesPDF(
 
   // um PDF por marca
   const used = new Set<string>();
+  // "VANDINHO - Em aberto 01-12-2026.pdf" (data em que o relatório foi tirado); com filtro de datas dos pedidos, o período entra no nome
+  const dataNome = todayIso().split('-').reverse().join('-');
+  const sufPeriodo = periodo ? ` (${periodo.charAt(0).toLowerCase() + periodo.slice(1)})`.replace(/\//g, '-') : '';
   const nomeArquivo = (marca: string) => {
-    // só o nome da marca (tira apenas o que o sistema de arquivos não aceita)
+    // tira só o que o sistema de arquivos não aceita
     const base = marca.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '').replace(/\s+/g, ' ').trim().slice(0, 80) || 'SEM MARCA';
-    let nome = `${base}.pdf`;
-    for (let n = 2; used.has(nome.toLowerCase()); n++) nome = `${base} (${n}).pdf`;
+    const fim = ` - Em aberto ${dataNome}${sufPeriodo}`;
+    let nome = `${base}${fim}.pdf`;
+    for (let n = 2; used.has(nome.toLowerCase()); n++) nome = `${base}${fim} (${n}).pdf`;
     used.add(nome.toLowerCase());
     return nome;
   };

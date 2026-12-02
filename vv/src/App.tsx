@@ -175,7 +175,7 @@ export default function App() {
   }, [currentUser?.name, currentUser?.role]);
 
   // Painel da pré-leitura: recurso em teste, só para estes usuários (para liberar, é só acrescentar os nomes). A pré-visualização vale para todos.
-  const isBeta = ['Pedro'].includes(cu.name);
+  const isBeta = ['Pedro', 'Igor'].includes(cu.name); // Igor vê o progresso e o "Ler agora"; horários e gráfico de uso são só do Pedro
   const [previewOn, setPreviewOn] = useState<boolean>(() => { try { return localStorage.getItem('vv_preview') === '1'; } catch { return false; } });
   const [previewFiles, setPreviewFiles] = useState<PreviewFile[] | null>(null);
   useEffect(() => { setPreviewEnabled(previewOn); try { localStorage.setItem('vv_preview', previewOn ? '1' : '0'); } catch { /* ignore */ } }, [isBeta, previewOn]);
@@ -747,7 +747,7 @@ export default function App() {
                 <span>Pré-visualizar antes de baixar<span className="block text-[10px] font-semibold text-slate-400">abre o relatório para conferir</span></span>
               </label>
             )}
-            {isBeta && <PreleituraPainel />}
+            {isBeta && <PreleituraPainel completo={cu.name === 'Pedro'} />}
           </aside>
           <div className="space-y-2.5 sm:space-y-6 flex-1 min-w-0">
             {/* Filter and stats toolbar */}

@@ -12,7 +12,8 @@ interface Status {
 
 const hhmm = (iso: string | null) => (iso ? new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' }) : '—');
 
-export const PreleituraPainel: React.FC = () => {
+/** completo = com horários e gráfico de uso (só o Pedro); sem isso mostra o progresso e o botão "Ler agora". */
+export const PreleituraPainel: React.FC<{ completo?: boolean }> = ({ completo = true }) => {
   const [st, setSt] = useState<Status | null>(null);
   const [erro, setErro] = useState(false);
   const [editando, setEditando] = useState(false);
@@ -46,10 +47,10 @@ export const PreleituraPainel: React.FC = () => {
   const setJ = (k: 'semana' | 'sabado', f: 'inicio' | 'fim', v: string) => setCfg((c) => (c ? { ...c, [k]: { ...c[k], [f]: Number(v) } } : c));
 
   return (
-    <div className="mt-3 p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2" title="Visível só para o seu usuário">
+    <div className="mt-3 p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2" title={completo ? 'Visível só para o seu usuário' : 'Pré-leitura das mercadorias'}>
       <div className="flex items-center justify-between">
         <h4 className="text-[11px] font-black uppercase tracking-wider text-slate-500">Pré-leitura (mercadorias)</h4>
-        <button onClick={() => { setCfg(st.config); setEditando((v) => !v); }} className="p-1 rounded-md hover:bg-slate-200 cursor-pointer" aria-label="Horários"><Settings2 className="w-3.5 h-3.5 text-slate-500" /></button>
+        {completo && <button onClick={() => { setCfg(st.config); setEditando((v) => !v); }} className="p-1 rounded-md hover:bg-slate-200 cursor-pointer" aria-label="Horários"><Settings2 className="w-3.5 h-3.5 text-slate-500" /></button>}
       </div>
 
       {!st.ativo ? (
@@ -82,10 +83,10 @@ export const PreleituraPainel: React.FC = () => {
         </>
       )}
 
-      <button onClick={() => setVerUso(true)} className="w-full px-3 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-[11px] font-bold text-slate-700 flex items-center justify-center gap-1.5 cursor-pointer"><BarChart3 className="w-3 h-3" /> Ver uso da IA</button>
-      {verUso && <UsoIAModal onClose={() => setVerUso(false)} />}
+      {completo && <button onClick={() => setVerUso(true)} className="w-full px-3 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-[11px] font-bold text-slate-700 flex items-center justify-center gap-1.5 cursor-pointer"><BarChart3 className="w-3 h-3" /> Ver uso da IA</button>}
+      {completo && verUso && <UsoIAModal onClose={() => setVerUso(false)} />}
 
-      {editando && cfg && (
+      {completo && editando && cfg && (
         <div className="pt-2 border-t border-slate-200 space-y-2 text-[11px] text-slate-700">
           <p className="font-bold">Horário automático (hora cheia)</p>
           <div className="flex items-center gap-1.5">Seg–sex: <input className={num} type="number" min={0} max={23} value={cfg.semana.inicio} onChange={(e) => setJ('semana', 'inicio', e.target.value)} /> às <input className={num} type="number" min={0} max={23} value={cfg.semana.fim} onChange={(e) => setJ('semana', 'fim', e.target.value)} /> h</div>
