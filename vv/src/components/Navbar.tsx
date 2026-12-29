@@ -20,14 +20,16 @@ import {
   Menu,
   X,
   ChevronRight,
+  Trash2,
 } from 'lucide-react';
 
 interface NavbarProps {
   currentUser: User;
-  activeTab: 'aberto' | 'vendedores' | 'baixas' | 'relatorios' | 'boletos';
-  setActiveTab: (tab: 'aberto' | 'vendedores' | 'baixas' | 'relatorios' | 'boletos') => void;
+  activeTab: 'aberto' | 'vendedores' | 'baixas' | 'relatorios' | 'boletos' | 'metricas';
+  setActiveTab: (tab: 'aberto' | 'vendedores' | 'baixas' | 'relatorios' | 'boletos' | 'metricas') => void;
   onOpenUploadModal: () => void;
   onOpenBackupModal: () => void;
+  onOpenTrashModal?: () => void;
   onSwitchUser: () => void;
   openOrdersCount: number;
   overdueBoletosCount?: number;
@@ -44,6 +46,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   setActiveTab,
   onOpenUploadModal,
   onOpenBackupModal,
+  onOpenTrashModal,
   onSwitchUser,
   openOrdersCount,
   overdueBoletosCount = 0,
@@ -122,6 +125,18 @@ export const Navbar: React.FC<NavbarProps> = ({
             >
               <HardDrive className="w-3.5 h-3.5 text-emerald-400" />
               <span>Backup</span>
+            </button>
+            )}
+
+            {/* Lixeira (desktop only, somente Gestão Total) */}
+            {isAdmin && onOpenTrashModal && (
+            <button
+              onClick={onOpenTrashModal}
+              className="hidden md:flex bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-bold px-3 py-1.5 rounded-xl transition-all items-center gap-1.5 text-xs"
+              title="Lixeira: boletos e pedidos excluídos (30 dias)"
+            >
+              <Trash2 className="w-3.5 h-3.5 text-slate-400" />
+              <span>Lixeira</span>
             </button>
             )}
 
@@ -313,7 +328,23 @@ export const Navbar: React.FC<NavbarProps> = ({
             <span>Relatórios PDF</span>
           </button>
 
-          
+          {/* Métricas (só o Pedro) */}
+          {currentUser.name === 'Pedro' && (
+            <button
+              onClick={() => setActiveTab('metricas')}
+              className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
+                activeTab === 'metricas'
+                  ? 'bg-gradient-to-r from-indigo-600 to-purple-600 text-white shadow-md shadow-indigo-600/30'
+                  : 'text-indigo-300 hover:text-white hover:bg-slate-800'
+              }`}
+            >
+              <BarChart3 className="w-4 h-4 text-indigo-400" />
+              <span>Métricas</span>
+              <span className="text-[9px] font-black bg-indigo-500/30 border border-indigo-400/40 text-indigo-200 px-1.5 py-0.5 rounded-full">
+                Pedro
+              </span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -425,7 +456,21 @@ export const Navbar: React.FC<NavbarProps> = ({
                 <ChevronRight className="w-4 h-4 text-slate-500" />
               </button>
 
-              
+              {currentUser.name === 'Pedro' && (
+                <button
+                  onClick={() => handleSelectTab('metricas')}
+                  className={`w-full flex items-center justify-between p-2.5 rounded-xl font-bold transition-colors ${
+                    activeTab === 'metricas' ? 'bg-purple-600 text-white' : 'hover:bg-slate-800 text-purple-300'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5">
+                    <BarChart3 className="w-4 h-4 text-purple-400" />
+                    <span>Métricas Financeiras</span>
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-slate-500" />
+                </button>
+              )}
+
 
               <div className="text-[10px] font-black uppercase text-slate-500 tracking-wider px-2 py-1 pt-2">
                 Recursos e Ações
@@ -462,6 +507,23 @@ export const Navbar: React.FC<NavbarProps> = ({
                 <div className="flex items-center gap-2.5">
                   <HardDrive className="w-4 h-4 text-emerald-400" />
                   <span>Backup e Segurança</span>
+                </div>
+                <ChevronRight className="w-4 h-4 text-slate-500" />
+              </button>
+              )}
+
+              {/* Lixeira (somente Gestão Total) */}
+              {isAdmin && onOpenTrashModal && (
+              <button
+                onClick={() => {
+                  setIsMobileMenuOpen(false);
+                  onOpenTrashModal();
+                }}
+                className="w-full flex items-center justify-between p-2.5 rounded-xl font-bold text-slate-300 hover:bg-slate-800 transition-colors cursor-pointer"
+              >
+                <div className="flex items-center gap-2.5">
+                  <Trash2 className="w-4 h-4 text-slate-400" />
+                  <span>Lixeira</span>
                 </div>
                 <ChevronRight className="w-4 h-4 text-slate-500" />
               </button>

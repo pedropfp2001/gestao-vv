@@ -78,3 +78,17 @@ Quando um pedido é lançado, o servidor já começa a ler as mercadorias da fot
 
 ### Uso da IA (gráfico, só para o Pedro)
 No painel da Pré-leitura há o botão "Ver uso da IA": mostra, por dia e por origem (lançamento por IA, leitura ao lançar, pré-leitura, relatórios), quantas chamadas e quantos tokens foram usados, e quantas falhas por limite (429) ou sobrecarga do Google (503). O sistema guarda os últimos 60 dias. Só conta o que este sistema usou, a partir da atualização.
+
+
+### Lixeira e "Desfazer baixa"
+- **Lixeira** (botão no topo, só Gestão): boletos excluídos, duplicados removidos e pedidos apagados ficam 30 dias, com foto e PDFs. "Restaurar" traz de volta; "Apagar de vez" remove na hora. Itens vencidos somem sozinhos.
+- **Desfazer baixa de pedido** (Estornar) agora devolve a foto, se a baixa foi há menos de 15 dias. A cópia da foto fica na coleção `trashFiles`.
+- **Reabrir boleto** (Histórico de Baixas): volta para "em aberto" e devolve os PDFs (também por 15 dias).
+- Notificações com mais de 45 dias são apagadas sozinhas (a limpeza roda no máximo 1 vez por hora).
+
+### Espaço do banco (só o Pedro)
+No painel da Pré-leitura, "Ver espaço do banco": mostra quanto do 1 GB grátis do Firestore está em uso (por tipo de dado), quantos documentos o servidor lê ao ligar (limite grátis: 50.000 leituras por dia) e quantos pedidos antigos podem ser arquivados (Backup → 3). Fotos e PDFs só são medidos quando você toca em "Medir agora".
+
+
+### Métricas (só o Pedro)
+Aba "Métricas": faturamento, recebido, pendente e ticket médio, por mês e por cliente. Soma os pedidos que estão no sistema com o **resumo dos pedidos arquivados**: ao arquivar (Backup → 3), cada pedido é somado no resumo do seu mês e marca (coleção `metricas`, um documento por mês) antes de sair do banco. Assim as métricas ficam completas desde o início, mesmo arquivando.

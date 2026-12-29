@@ -29,6 +29,8 @@ export interface Store {
   batch(ops: WriteOp[]): Promise<void>;
   /** Carrega a coleção inteira e continua avisando de mudanças. Resolve após a carga inicial. */
   watch(col: string, handler: WatchHandler): Promise<void>;
+  /** Quantos documentos e quantos bytes (estimativa) a coleção ocupa. Lê em páginas pequenas para não pesar na memória. */
+  measure(col: string): Promise<{ docs: number; bytes: number }>;
   status(): StoreStatus;
 }
 
@@ -91,6 +93,11 @@ export class MemoryStore implements Store {
   }
   async watch(col: string, handler: WatchHandler) {
     for (const [id, v] of this.col(col).entries()) handler('upsert', id, JSON.parse(JSON.stringify(v)));
+  }
+  async measure(col: string) {
+    let docs = 0, bytes = 0;
+    for (const [id, v] of this.col(col).entries()) { docs++; bytes += id.length + 32 + Buffer.byteLength(JSON.stringify(v)); }
+    return { docs, bytes };
   }
   status(): StoreStatus {
     return { kind: 'memory', quotaExhausted: this.simulateQuota };
@@ -193,6 +200,22 @@ export class FirestoreStore implements Store {
       await flush();
       this.ok();
     } catch (e) { this.fail(e); }
+  }
+  async measure(col: string) {
+    try {
+      let docs = 0, bytes = 0, last: any = null;
+      for (;;) {
+        let q = this.db.collection(col).orderBy('__name__').limit(40);
+        if (last) q = q.startAfter(last);
+        const snap = await q.get();
+        if (snap.empty) break;
+        for (const d of snap.docs) { docs++; bytes += String(d.id).length + 32 + Buffer.byteLength(JSON.stringify(d.data())); }
+        last = snap.docs[snap.docs.length - 1];
+        if (snap.size < 40) break;
+      }
+      this.ok();
+      return { docs, bytes };
+    } catch (e) { return this.fail(e); }
   }
   watch(col: string, handler: WatchHandler): Promise<void> {
     return new Promise((resolve, reject) => {

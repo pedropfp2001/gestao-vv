@@ -55,6 +55,12 @@ export class State {
   prefetchUso: { dia: string; usados: number; esgotado: boolean } = { dia: '', usados: 0, esgotado: false };
   /** Uso da IA por dia (dia de São Paulo) e por origem; serve só para o gráfico do Pedro. */
   aiUso: Record<string, Record<string, { chamadas: number; ok: number; f429: number; f503: number; fOutros: number; tokensIn: number; tokensOut: number }>> = {};
+  /** Lixeira: pedidos/boletos excluídos (30 dias) e fotos/PDFs guardados depois de uma baixa (15 dias). Só os dados; os arquivos ficam em 'trashFiles'. */
+  trash = new Map<string, any>();
+  /** Resumo permanente dos pedidos arquivados: um documento por mês (AAAA-MM) com uma linha por marca. Alimenta a aba Métricas. */
+  metricas = new Map<string, any>();
+  /** Última medição de espaço (fotos, PDFs, arquivos da lixeira), feita sob demanda pelo Pedro. */
+  medicao: { medidoEm: string; fotos: { docs: number; bytes: number }; pdfs: { docs: number; bytes: number }; lixeiraArquivos: { docs: number; bytes: number } } | null = null;
   brandMap: Record<string, string> = {};
   /** Marcas escolhidas para o relatório do envio diário (valem para todos os usuários). */
   reportBrands: { brands: string[]; updatedAt?: string; updatedBy?: string } = { brands: [] };
@@ -74,9 +80,12 @@ export class State {
       s.watch('users', (t, id, d) => { t === 'remove' ? this.users.delete(id) : this.users.set(id, d); }),
       s.watch('ledger', (t, id, d) => { t === 'remove' ? this.ledger.delete(id) : this.ledger.set(id, d); }),
       s.watch('backups', (t, id, d) => { t === 'remove' ? this.backups.delete(id) : this.backups.set(id, d); }),
+      s.watch('lixeira', (t, id, d) => { t === 'remove' ? this.trash.delete(id) : this.trash.set(id, d); }),
+      s.watch('metricas', (t, id, d) => { t === 'remove' ? this.metricas.delete(id) : this.metricas.set(id, d); }),
       s.watch('settings', (t, id, d) => {
         if (id === 'brandSellers') { this.brandMap = t === 'remove' ? {} : { ...(d?.map || {}) }; this.touch(); }
         if (id === 'prefetchUso') { this.prefetchUso = t === 'remove' ? { dia: '', usados: 0, esgotado: false } : { dia: String(d?.dia || ''), usados: Number(d?.usados) || 0, esgotado: d?.esgotado === true }; }
+        if (id === 'armazenamento') { this.medicao = t === 'remove' ? null : (d?.medicao || null); }
         if (id === 'aiUsage') { this.aiUso = t === 'remove' ? {} : { ...(d?.dias || {}) }; }
         if (id === 'prefetchConfig') { this.prefetchConfig = t === 'remove' ? { ...DEFAULT_PREFETCH_CONFIG } : mergePrefetchConfig(d); }
         if (id === 'reportBrands') { this.reportBrands = t === 'remove' ? { brands: [] } : { brands: Array.isArray(d?.brands) ? d.brands : [], updatedAt: d?.updatedAt, updatedBy: d?.updatedBy }; }

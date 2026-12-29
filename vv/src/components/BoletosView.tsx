@@ -241,7 +241,7 @@ export const BoletosView: React.FC<BoletosViewProps> = ({
       !window.confirm(
         `Tem certeza que deseja excluir o boleto #${boleto.indexNum || boleto.id} da marca ${
           boleto.marca
-        }?`
+        }?\n\nEle fica 30 dias na Lixeira (menu Lixeira), caso precise voltar.`
       )
     ) {
       return;

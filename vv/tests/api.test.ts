@@ -10,6 +10,7 @@ let server: Server;
 let base = '';
 let store: MemoryStore;
 let stateRef: any;
+let appRef: any;
 
 const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 const PDF = 'data:application/pdf;base64,' + Buffer.from('%PDF-1.4\n%fake test pdf\n%%EOF').toString('base64');
@@ -40,7 +41,8 @@ const as = async (name: string, pw: string) => { const c = new Client(); const r
 
 before(async () => {
   store = new MemoryStore();
-  const { app, state } = createApp(store, { sessionSecret: 'segredo-de-teste' });
+  appRef = createApp(store, { sessionSecret: 'segredo-de-teste' });
+  const { app, state } = appRef;
   stateRef = state;
   await state.load();
   await new Promise<void>((r) => { server = app.listen(0, () => r()); });
@@ -134,6 +136,7 @@ test('estorno reabre sem foto e registra no histórico', async () => {
   assert.equal(e.data.updatedOrder.status, 'em_aberto');
   assert.equal(e.data.updatedOrder.valorPago, 0);
   assert.equal(e.data.updatedOrder.imageUrl, '');
+  assert.equal(e.data.fotoRecuperada, false); // não havia foto para devolver
   assert.equal(e.data.updatedOrder.historicoBaixas.length, 2);
 });
 
@@ -251,6 +254,30 @@ test('arquivar: só baixados com mais de 90 dias, exige confirmação', async ()
   assert.equal(r.data.ignored, 1);
   assert.ok(!stateRef.orders.has('PED-OLD'));
   assert.ok(stateRef.orders.has(fresh));
+});
+
+test('métricas: arquivar guarda o resumo por mês e marca (soma nos próximos) e só o Pedro lê', async () => {
+  const pedro = await as('Pedro', '3220');
+  const igor = await as('Igor', '3220');
+  const ric = await as('Ricardo', '1234');
+  const mk = (id: string, marca: string, data: string, valor: number, pago: number) => ({ id, marca, data, valor, valorPago: pago, vendedor: 'Ricardo', status: 'baixado', dataBaixa: '2026-01-05T10:00:00.000Z', createdAt: `${data}T10:00:00Z`, updatedAt: '2026-01-05T10:00:00Z' });
+  await pedro.post('/api/backup/import', { orders: [mk('M-1', 'MET A', '2026-01-03', 100, 100), mk('M-2', 'MET A', '2026-01-20', 50.5, 50.5), mk('M-3', 'MET B', '2026-02-02', 10, 10)] });
+  assert.equal((await pedro.post('/api/orders/archive', { ids: ['M-1', 'M-2', 'M-3'], confirm: true })).data.archived, 3);
+  const lista = (await pedro.get('/api/metricas/arquivo')).data;
+  const a = lista.find((x: any) => x.marca === 'MET A' && x.data === '2026-01-01');
+  assert.ok(a);
+  assert.equal(a.qtd, 2); assert.equal(a.valor, 150.5); assert.equal(a.valorPago, 150.5);
+  assert.equal(a.arquivado, true); assert.equal(a.status, 'baixado'); assert.equal(a.vendedor, 'Ricardo');
+  assert.ok(lista.some((x: any) => x.marca === 'MET B' && x.data === '2026-02-01' && x.qtd === 1));
+  // outro arquivamento no mesmo mês soma, não substitui
+  await pedro.post('/api/backup/import', { orders: [mk('M-4', 'MET A', '2026-01-30', 25, 25)] });
+  await pedro.post('/api/orders/archive', { ids: ['M-4'], confirm: true });
+  const a2 = (await pedro.get('/api/metricas/arquivo')).data.find((x: any) => x.marca === 'MET A' && x.data === '2026-01-01');
+  assert.equal(a2.qtd, 3); assert.equal(a2.valor, 175.5);
+  assert.equal((await igor.get('/api/metricas/arquivo')).status, 403);
+  assert.equal((await ric.get('/api/metricas/arquivo')).status, 403);
+  // o medidor de espaço passa a contar o resumo ao ligar o servidor
+  assert.ok(stateRef.metricas.size >= 2);
 });
 
 test('cota esgotada: grava nada, avisa com 503, estado em memória intacto', async () => {
@@ -599,6 +626,159 @@ test('medidor de uso da IA: registra tokens, sobrecarga (503) e limite (429); o 
   assert.equal(r.status, 200);
   assert.equal(r.data.dias.length, 30);
   for (const k of ['hoje', 'limiteDia', 'contadorHoje', 'esgotado', 'chaveSeparada']) assert.ok(k in r.data, k);
+});
+
+test('desfazer baixa devolve a foto do pedido (guardada 15 dias), por estorno, por edição e depois da baixa em lote', async () => {
+  const pedro = await as('Pedro', '3220');
+  const novo = async (marca: string) => (await pedro.post('/api/orders', { marca, data: '2026-10-12', valor: 90, vendedor: 'Ricardo', imageUrl: PNG })).data.id;
+  const a = await novo('DESFAZ A');
+  await pedro.post(`/api/orders/${a}/baixa`);
+  assert.equal((await pedro.get(`/api/orders/${a}/image`)).status, 404);
+  assert.ok(stateRef.trash.has(`bx-${a}`));
+  assert.ok(!(await pedro.get('/api/lixeira')).data.some((x: any) => x.refId === a), 'a foto guardada não aparece na lixeira');
+  const e = await pedro.post(`/api/orders/${a}/estorno`, { motivo: 'engano' });
+  assert.equal(e.data.fotoRecuperada, true);
+  assert.ok(e.data.updatedOrder.imageUrl);
+  assert.equal((await pedro.get(`/api/orders/${a}/image`)).status, 200);
+  assert.ok(!stateRef.trash.has(`bx-${a}`));
+  assert.equal(await store.get('trashFiles', `bx-${a}__foto`), null);
+  // lote + reabrir editando o status
+  const b = await novo('DESFAZ B'), c = await novo('DESFAZ C');
+  await pedro.post('/api/orders/baixa-lote', { orderIds: [b, c] });
+  assert.equal((await pedro.get(`/api/orders/${b}/image`)).status, 404);
+  const r = await pedro.put(`/api/orders/${b}`, { status: 'em_aberto' });
+  assert.equal(r.status, 200);
+  assert.equal((await pedro.get(`/api/orders/${b}/image`)).status, 200);
+  assert.ok(stateRef.trash.has(`bx-${c}`), 'o outro pedido do lote continua guardado');
+  // vencida a guarda, o estorno ainda funciona, só que sem foto
+  stateRef.trash.get(`bx-${c}`).expiraEm = '2020-01-01T00:00:00.000Z';
+  await appRef.purgeLixeira(true);
+  assert.ok(!stateRef.trash.has(`bx-${c}`));
+  const e2 = await pedro.post(`/api/orders/${c}/estorno`, { motivo: 'tarde' });
+  assert.equal(e2.status, 200);
+  assert.equal(e2.data.fotoRecuperada, false);
+});
+
+test('boleto excluído vai para a lixeira por 30 dias e volta com os PDFs; só a gestão acessa', async () => {
+  const pedro = await as('Pedro', '3220');
+  const igor = await as('Igor', '3220');
+  const ric = await as('Ricardo', '1234');
+  const big = 'data:application/pdf;base64,' + Buffer.alloc(900_000, 5).toString('base64');
+  const id = (await pedro.post('/api/boletos', { marca: 'LIXO BOL', valor: 321, data: '2026-09-02', vendedor: 'Ricardo', pdfNFUrl: PDF, pdfBoletoUrl: big })).data.id;
+  assert.equal((await pedro.del(`/api/boletos/${id}`)).status, 200);
+  assert.equal((await store.queryWhere('boletoPdfs', 'boletoId', id)).length, 0);
+  assert.equal((await pedro.get(`/api/boletos/${id}/pdf/nf`)).status, 404);
+  assert.equal((await ric.get('/api/lixeira')).status, 403);
+  const lista = (await igor.get('/api/lixeira')).data;
+  const item = lista.find((x: any) => x.refId === id);
+  assert.ok(item);
+  assert.equal(item.tipo, 'boleto'); assert.equal(item.temPdf, true); assert.equal(item.deletedBy, 'Pedro'); assert.equal(item.diasRestantes, 30);
+  assert.equal((await ric.post(`/api/lixeira/${item.id}/restaurar`)).status, 403);
+  const rest = await igor.post(`/api/lixeira/${item.id}/restaurar`);
+  assert.equal(rest.status, 200);
+  assert.ok((await pedro.get('/api/boletos')).data.some((b: any) => b.id === id));
+  assert.equal((await pedro.get(`/api/boletos/${id}/pdf/nf`)).status, 200);
+  const pdf = await pedro.get(`/api/boletos/${id}/pdf/boleto`);
+  assert.equal(pdf.data.length, 900_000);
+  assert.ok(!(await igor.get('/api/lixeira')).data.some((x: any) => x.refId === id));
+  assert.equal((await store.queryWhere('trashFiles', 'trashId', item.id)).length, 0);
+  assert.equal((await igor.post(`/api/lixeira/${item.id}/restaurar`)).status, 404);
+  // "apagar de vez" some com os arquivos
+  await pedro.del(`/api/boletos/${id}`);
+  const it2 = (await pedro.get('/api/lixeira')).data.find((x: any) => x.refId === id);
+  assert.equal((await pedro.del(`/api/lixeira/${it2.id}`)).status, 200);
+  assert.equal((await store.queryWhere('trashFiles', 'trashId', it2.id)).length, 0);
+  assert.ok(!(await pedro.get('/api/lixeira')).data.some((x: any) => x.refId === id));
+});
+
+test('pedido excluído pela API vai para a lixeira com a foto e volta; não restaura por cima de outro', async () => {
+  const pedro = await as('Pedro', '3220');
+  const id = (await pedro.post('/api/orders', { marca: 'LIXO PED', data: '2026-10-13', valor: 410, vendedor: 'Ricardo', imageUrl: PNG })).data.id;
+  assert.equal((await pedro.del(`/api/orders/${id}`)).status, 200);
+  assert.equal(await store.get('orderImages', id), null);
+  const item = (await pedro.get('/api/lixeira')).data.find((x: any) => x.refId === id);
+  assert.ok(item); assert.equal(item.tipo, 'pedido'); assert.equal(item.temFoto, true); assert.match(item.titulo, /LIXO PED/);
+  const r = await pedro.post(`/api/lixeira/${item.id}/restaurar`);
+  assert.equal(r.status, 200);
+  const o = (await pedro.get('/api/orders')).data.find((x: any) => x.id === id);
+  assert.equal(o.status, 'em_aberto'); assert.equal(o.valor, 410);
+  assert.equal((await pedro.get(`/api/orders/${id}/image`)).status, 200);
+  // se já existe um pedido com o mesmo número, recusa (não sobrescreve)
+  await pedro.del(`/api/orders/${id}`);
+  const item2 = (await pedro.get('/api/lixeira')).data.find((x: any) => x.refId === id);
+  await store.set('orders', id, { ...o }); stateRef.orders.set(id, { ...o });
+  assert.equal((await pedro.post(`/api/lixeira/${item2.id}/restaurar`)).status, 409);
+  stateRef.orders.delete(id); await store.delete('orders', id);
+});
+
+test('duplicados removidos também vão para a lixeira', async () => {
+  const pedro = await as('Pedro', '3220');
+  const base = { marca: 'DUP LIXO', valor: 77, data: '2026-09-05', vendedor: 'Ricardo', numeroNF: 'NF-1', numeroBoleto: 'B-1' };
+  const a: any = (await pedro.post('/api/boletos', { ...base })).data;
+  const b: any = (await pedro.post('/api/boletos', { ...base })).data;
+  const g = (await pedro.get('/api/boletos/duplicados')).data.grupos.find((x: any) => x.marca === 'DUP LIXO');
+  const copia = g.copias.find((c: any) => !c.manter).id;
+  assert.equal((await pedro.post('/api/boletos/duplicados/remover', { ids: [copia] })).data.removidos, 1);
+  assert.ok((await pedro.get('/api/lixeira')).data.some((x: any) => x.refId === copia && x.tipo === 'boleto'));
+  assert.ok([a.id, b.id].includes(copia));
+});
+
+test('reabrir boleto baixado: volta para em aberto e devolve os PDFs; só a gestão', async () => {
+  const pedro = await as('Pedro', '3220');
+  const ric = await as('Ricardo', '1234');
+  const id = (await pedro.post('/api/boletos', { marca: 'REABRE', valor: 150, data: '2026-09-06', vendedor: 'Ricardo', pdfNFUrl: PDF, pdfBoletoUrl: PDF, pdfNFName: 'minha_nf.pdf' })).data.id;
+  assert.equal((await pedro.post(`/api/boletos/${id}/reabrir`)).status, 409, 'em aberto não reabre');
+  await pedro.put(`/api/boletos/${id}/baixa`, { observacaoBaixa: 'pago' });
+  assert.equal((await pedro.get(`/api/boletos/${id}/pdf/nf`)).status, 404);
+  assert.equal((await ric.post(`/api/boletos/${id}/reabrir`)).status, 403);
+  const r = await pedro.post(`/api/boletos/${id}/reabrir`);
+  assert.equal(r.status, 200);
+  assert.equal(r.data.pdfsRecuperados, true);
+  assert.equal(r.data.boleto.situacao, 'EM ABERTO');
+  assert.equal(r.data.boleto.dataBaixa, undefined);
+  assert.equal(r.data.boleto.pdfNFName, 'minha_nf.pdf');
+  assert.equal((await pedro.get(`/api/boletos/${id}/pdf/nf`)).status, 200);
+  assert.equal((await pedro.get(`/api/boletos/${id}/pdf/boleto`)).status, 200);
+  assert.ok(!stateRef.trash.has(`bxb-${id}`));
+  assert.equal((await pedro.post(`/api/boletos/nao-existe/reabrir`)).status, 404);
+});
+
+test('lixeira vence em 30 dias e notificações com mais de 45 dias são apagadas', async () => {
+  const pedro = await as('Pedro', '3220');
+  const id = (await pedro.post('/api/boletos', { marca: 'VENCE LIXO', valor: 9, data: '2026-09-07', vendedor: 'Ricardo', pdfNFUrl: PDF })).data.id;
+  await pedro.del(`/api/boletos/${id}`);
+  const meta = [...stateRef.trash.values()].find((m: any) => m.refId === id);
+  assert.ok(meta);
+  meta.expiraEm = '2020-01-01T00:00:00.000Z';
+  const velha = { id: 'n-velha', senderName: 'x', targetUser: 'Todos', cliente: 'y', createdAt: new Date(Date.now() - 50 * 86400000).toISOString(), read: true };
+  const nova = { id: 'n-nova', senderName: 'x', targetUser: 'Todos', cliente: 'y', createdAt: new Date().toISOString(), read: false };
+  for (const n of [velha, nova]) { await store.set('notifications', n.id, n); stateRef.notifications.set(n.id, n); }
+  await appRef.purgeLixeira(true);
+  assert.ok(![...stateRef.trash.values()].some((m: any) => m.refId === id));
+  assert.equal((await store.queryWhere('trashFiles', 'trashId', meta.id)).length, 0);
+  assert.ok(!stateRef.notifications.has('n-velha'));
+  assert.ok(stateRef.notifications.has('n-nova'));
+});
+
+test('espaço do banco: só o Pedro; soma o texto na hora e mede fotos/PDFs sob demanda', async () => {
+  const pedro = await as('Pedro', '3220');
+  const igor = await as('Igor', '3220');
+  const ric = await as('Ricardo', '1234');
+  assert.equal((await igor.get('/api/armazenamento')).status, 403);
+  assert.equal((await ric.get('/api/armazenamento')).status, 403);
+  assert.equal((await igor.post('/api/armazenamento/medir')).status, 403);
+  await pedro.post('/api/orders', { marca: 'ESPACO', data: '2026-10-14', valor: 33, vendedor: 'Ricardo', imageUrl: PNG });
+  const antes = (await pedro.get('/api/armazenamento')).data;
+  const gr = (id: string, d: any) => d.grupos.find((g: any) => g.id === id);
+  assert.ok(gr('pedidos', antes).docs >= 1 && gr('pedidos', antes).bytes > 0);
+  assert.equal(antes.limiteBytes, 1024 ** 3);
+  assert.ok(antes.leiturasAoLigar > 0);
+  const depois = (await pedro.post('/api/armazenamento/medir')).data;
+  assert.equal(gr('fotos', depois).medido, true);
+  assert.ok(gr('fotos', depois).docs >= 1 && gr('fotos', depois).bytes > 100);
+  assert.ok(depois.medidoEm);
+  assert.ok(depois.totalBytes > 0 && depois.percentual > 0 && depois.percentual < 5);
+  assert.equal(depois.arquivaveis.dias, 90);
 });
 
 test('horário da pré-leitura: semana, sábado mais curto, domingo desligado (fuso de São Paulo)', async () => {

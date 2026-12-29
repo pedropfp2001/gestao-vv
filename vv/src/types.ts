@@ -59,6 +59,9 @@ export interface Order {
   itensLidosEm?: string;
   itensConferidosEm?: string; // quando a gestão conferiu/corrigiu os itens lidos
   itensConferidosPor?: string;
+  /** Só nas Métricas: linha que resume vários pedidos já arquivados (quantidade) */
+  qtd?: number;
+  arquivado?: boolean;
 }
 
 export interface CustomerSummary {

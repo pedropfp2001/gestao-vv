@@ -33,6 +33,7 @@ interface SettlementHistoryViewProps {
   onViewImage: (order: Order) => void;
   onEditOrder?: (order: Order) => void;
   onEstornoOrder?: (orderId: string, motivo: string) => Promise<void> | void;
+  onReabrirBoleto?: (boleto: OverdueBoleto) => Promise<void> | void;
 }
 
 export type UnifiedSettlementItem = {
@@ -66,6 +67,7 @@ export const SettlementHistoryView: React.FC<SettlementHistoryViewProps> = ({
   onViewImage,
   onEditOrder,
   onEstornoOrder,
+  onReabrirBoleto,
 }) => {
   const [search, setSearch] = useState('');
   const [tipoFilter, setTipoFilter] = useState<'todos' | 'pedidos' | 'boletos'>('todos');
@@ -76,6 +78,10 @@ export const SettlementHistoryView: React.FC<SettlementHistoryViewProps> = ({
   const [orderToEstornar, setOrderToEstornar] = useState<Order | null>(null);
   const [motivoEstorno, setMotivoEstorno] = useState('');
   const [isEstornando, setIsEstornando] = useState(false);
+
+  const reabrirBoleto = (b: OverdueBoleto) => {
+    if (window.confirm(`Reabrir o boleto de ${b.marca} (R$ ${Number(b.valor).toLocaleString('pt-BR', { minimumFractionDigits: 2 })})?\n\nEle volta para a lista de boletos em aberto. Se a baixa foi há menos de 15 dias, os PDFs também voltam.`)) void onReabrirBoleto?.(b);
+  };
 
   const handleConfirmEstorno = async () => {
     if (!orderToEstornar || !onEstornoOrder) return;
@@ -519,7 +525,7 @@ export const SettlementHistoryView: React.FC<SettlementHistoryViewProps> = ({
                           {item.tipo === 'boleto' ? (
                             <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
                               <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                              <span>PDFs removidos do sistema após a baixa • Registro permanente preservado</span>
+                              <span>PDFs guardados por 15 dias após a baixa, depois removidos • Registro permanente preservado</span>
                             </div>
                           ) : (
                             <div className="text-[11px] text-slate-400">
@@ -528,6 +534,15 @@ export const SettlementHistoryView: React.FC<SettlementHistoryViewProps> = ({
                           )}
 
                           <div className="flex items-center gap-2">
+                            {item.tipo === 'boleto' && item.rawBoleto && canUserEdit(currentUser) && onReabrirBoleto && (
+                              <button
+                                onClick={() => reabrirBoleto(item.rawBoleto!)}
+                                className="px-3 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors border border-amber-300"
+                                title="Desfazer a baixa e voltar o boleto para a lista de em aberto"
+                              >
+                                <RotateCcw className="w-3.5 h-3.5 text-amber-700" /> Reabrir
+                              </button>
+                            )}
                             {item.tipo === 'pedido' && item.rawOrder && (
                               <>
                                 <button
@@ -655,9 +670,20 @@ export const SettlementHistoryView: React.FC<SettlementHistoryViewProps> = ({
               {/* Actions */}
               <div className="flex items-center justify-between gap-1 pt-1">
                 {item.tipo === 'boleto' ? (
-                  <span className="text-[10px] text-slate-400 italic">
-                    PDFs expurgados na baixa
-                  </span>
+                  <>
+                    <span className="text-[10px] text-slate-400 italic">
+                      PDFs guardados 15 dias
+                    </span>
+                    {item.rawBoleto && canUserEdit(currentUser) && onReabrirBoleto && (
+                      <button
+                        onClick={() => reabrirBoleto(item.rawBoleto!)}
+                        className="px-2.5 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 rounded-lg text-xs font-bold flex items-center gap-1 transition-colors border border-amber-300"
+                        title="Desfazer a baixa e voltar o boleto para a lista de em aberto"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5 text-amber-700" /> Reabrir
+                      </button>
+                    )}
+                  </>
                 ) : (
                   <>
                     <button

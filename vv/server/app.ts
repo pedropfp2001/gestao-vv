@@ -96,6 +96,8 @@ export function createApp(store: Store, opts: AppOptions) {
       else if (op.col === 'boletos') op.type === 'set' ? state.boletos.set(op.id, op.data) : state.boletos.delete(op.id);
       else if (op.col === 'ledger' && op.type === 'set') state.ledger.set(op.id, op.data);
       else if (op.col === 'notifications') op.type === 'set' ? state.notifications.set(op.id, op.data) : state.notifications.delete(op.id);
+      else if (op.col === 'lixeira') op.type === 'set' ? state.trash.set(op.id, op.data) : state.trash.delete(op.id);
+      else if (op.col === 'metricas') op.type === 'set' ? state.metricas.set(op.id, op.data) : state.metricas.delete(op.id);
     }
     state.touch();
   }
@@ -130,6 +132,87 @@ export function createApp(store: Store, opts: AppOptions) {
       for (const d of docs) ops.push({ type: 'delete', col: 'boletoPdfs', id: `${pdfKey(id, k)}__${d.i}` });
     }
     return ops;
+  }
+
+  /* ---------------------- lixeira e arquivos guardados após a baixa ---------------------- */
+  const TRASH_DAYS = 30; // pedido/boleto excluído fica 30 dias para ser restaurado
+  const HOLD_DAYS = 15;  // foto/PDFs de quem foi baixado ficam 15 dias, para o "Desfazer baixa" devolvê-los
+  const inDays = (n: number) => new Date(Date.now() + n * 86400000).toISOString();
+  const brl = (v: any) => `R$ ${(Number(v) || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const trashFileId = (t: string, kind: string, i?: number) => (kind === 'foto' ? `${t}__foto` : `${t}__${kind}__${i}`);
+  const metaOp = (m: any): WriteOp => ({ type: 'set', col: 'lixeira', id: m.id, data: cleanUndefined({ ...m }) });
+  const metaDelOp = (id: string): WriteOp => ({ type: 'delete', col: 'lixeira', id });
+  const trashFileDeleteOps = async (t: string): Promise<WriteOp[]> =>
+    (await store.queryWhere('trashFiles', 'trashId', t)).map((d: any) => ({ type: 'delete', col: 'trashFiles', id: trashFileId(t, d.kind, d.i) }) as WriteOp);
+  const photoCopyOps = async (orderId: string, t: string): Promise<WriteOp[]> => {
+    const doc = await store.get('orderImages', orderId);
+    return doc?.data ? [{ type: 'set', col: 'trashFiles', id: trashFileId(t, 'foto'), data: { trashId: t, kind: 'foto', data: doc.data, updatedAt: doc.updatedAt || '' } }] : [];
+  };
+  const pdfCopyOps = async (boletoId: string, t: string) => {
+    const ops: WriteOp[] = [];
+    const kinds: string[] = [];
+    for (const k of ['nf', 'boleto'] as const) {
+      const docs = await store.queryWhere('boletoPdfs', 'key', pdfKey(boletoId, k));
+      if (!docs.length) continue;
+      kinds.push(k);
+      for (const d of docs) ops.push({ type: 'set', col: 'trashFiles', id: trashFileId(t, k, d.i), data: { trashId: t, kind: k, i: d.i, n: d.n, chunk: d.chunk } });
+    }
+    return { ops, kinds };
+  };
+  /** Pedido excluído: guarda o cadastro e a foto na lixeira (as operações já incluem a cópia; quem chama apaga o original). */
+  async function trashOrderOps(cur: any, by: string): Promise<WriteOp[]> {
+    const t = `del-ped-${cur.id}-${Date.now()}`;
+    const foto = await photoCopyOps(cur.id, t);
+    return [metaOp({ id: t, tipo: 'pedido', refId: cur.id, titulo: `${cur.marca} · ${brl(cur.valor)}`, marca: cur.marca, valor: cur.valor, deletedAt: new Date().toISOString(), deletedBy: by, expiraEm: inDays(TRASH_DAYS), dados: cur, foto: foto.length > 0 }), ...foto];
+  }
+  async function trashBoletoOps(cur: any, by: string): Promise<WriteOp[]> {
+    const t = `del-bol-${cur.id}-${Date.now()}`;
+    const { ops, kinds } = await pdfCopyOps(cur.id, t);
+    return [metaOp({ id: t, tipo: 'boleto', refId: cur.id, titulo: `${cur.marca} · boleto ${cur.indexNum ? '#' + cur.indexNum + ' · ' : ''}${brl(cur.valor)}`, marca: cur.marca, valor: cur.valor, deletedAt: new Date().toISOString(), deletedBy: by, expiraEm: inDays(TRASH_DAYS), dados: cur, pdfs: kinds }), ...ops];
+  }
+  /** Baixa total: guarda a foto por 15 dias (o "Desfazer baixa" devolve). */
+  async function holdPhotoOps(orderId: string, by: string): Promise<WriteOp[]> {
+    const t = `bx-${orderId}`;
+    const foto = await photoCopyOps(orderId, t);
+    if (!foto.length) return [];
+    return [metaOp({ id: t, tipo: 'foto_baixa', refId: orderId, deletedAt: new Date().toISOString(), deletedBy: by, expiraEm: inDays(HOLD_DAYS), foto: true }), ...foto];
+  }
+  async function restoreHeldPhoto(orderId: string): Promise<{ ops: WriteOp[]; imageUrl?: string; at?: string }> {
+    const t = `bx-${orderId}`;
+    if (!state.trash.has(t)) return { ops: [] };
+    const f = await store.get('trashFiles', trashFileId(t, 'foto'));
+    const limpar = [metaDelOp(t), { type: 'delete', col: 'trashFiles', id: trashFileId(t, 'foto') } as WriteOp];
+    if (!f?.data) return { ops: limpar };
+    const at = new Date().toISOString();
+    return { ops: [imgOp(orderId, f.data, at), ...limpar], imageUrl: `/api/orders/${orderId}/image`, at };
+  }
+  async function holdPdfOps(b: any, by: string): Promise<WriteOp[]> {
+    const t = `bxb-${b.id}`;
+    const { ops, kinds } = await pdfCopyOps(b.id, t);
+    if (!kinds.length) return [];
+    return [metaOp({ id: t, tipo: 'pdf_baixa', refId: b.id, deletedAt: new Date().toISOString(), deletedBy: by, expiraEm: inDays(HOLD_DAYS), pdfs: kinds, nomes: { nf: b.pdfNFName, boleto: b.pdfBoletoName } }), ...ops];
+  }
+  /** Recria as partes do PDF em 'boletoPdfs' a partir dos arquivos guardados em 'trashFiles'. */
+  async function restorePdfOps(boletoId: string, t: string): Promise<WriteOp[]> {
+    const docs = (await store.queryWhere('trashFiles', 'trashId', t)).filter((d: any) => d.kind === 'nf' || d.kind === 'boleto');
+    return docs.map((d: any) => ({ type: 'set', col: 'boletoPdfs', id: `${pdfKey(boletoId, d.kind)}__${d.i}`, data: { key: pdfKey(boletoId, d.kind), boletoId, kind: d.kind, i: d.i, n: d.n, chunk: d.chunk } }) as WriteOp);
+  }
+  let lastPurge = 0;
+  let purging: Promise<void> | null = null;
+  /** Esvazia o que venceu na lixeira e apaga notificações com mais de 45 dias (no máximo 1 vez por hora). */
+  async function purgeLixeira(force = false) {
+    if (purging) return purging;
+    if (!force && Date.now() - lastPurge < 3600_000) return;
+    lastPurge = Date.now();
+    purging = (async () => {
+      const agora = Date.now();
+      for (const m of [...state.trash.values()].filter((x) => new Date(x.expiraEm).getTime() < agora)) {
+        try { await commit([...(await trashFileDeleteOps(m.id)), metaDelOp(m.id)]); } catch { /* tenta na próxima */ }
+      }
+      const velhas = [...state.notifications.values()].filter((n) => agora - (new Date(n.createdAt).getTime() || agora) > 45 * 86400000).slice(0, 400);
+      if (velhas.length) { try { await commit(velhas.map((n) => ({ type: 'delete', col: 'notifications', id: n.id }) as WriteOp)); } catch { /* idem */ } }
+    })().finally(() => { purging = null; });
+    return purging;
   }
 
   const notify = (n: Partial<AppNotification> & { senderName: string; targetUser: any; cliente: string }): AppNotification => {
@@ -507,7 +590,7 @@ export function createApp(store: Store, opts: AppOptions) {
       const cur = state.orders.get(id);
       if (!cur || cur.status === 'baixado') continue;
       const r = settleOne(cur, { por: req.user!, obs: observacaoBaixa, lote: true });
-      ops.push({ type: 'set', col: 'orders', id, data: r.updated }, { type: 'set', col: 'ledger', id: r.ledger.id, data: r.ledger }, imgDelOp(id));
+      ops.push({ type: 'set', col: 'orders', id, data: r.updated }, { type: 'set', col: 'ledger', id: r.ledger.id, data: r.ledger }, ...(await holdPhotoOps(id, req.user!)), imgDelOp(id));
       updatedOrders.push(r.updated);
     }
     await commit(ops);
@@ -524,13 +607,24 @@ export function createApp(store: Store, opts: AppOptions) {
     if (!Array.isArray(ids) || !ids.length) return res.status(400).json({ error: 'Nenhum pedido informado.' });
     const limit = Date.now() - ARCHIVE_DAYS * 86400000;
     const ops: WriteOp[] = [];
+    // antes de apagar, soma cada pedido no resumo do mês dele (a aba Métricas continua completa para sempre)
+    const resumo = new Map<string, any>();
+    const r2 = (n: number) => Math.round(n * 100) / 100;
     for (const id of ids) {
-      const o = state.orders.get(id);
+      const o: any = state.orders.get(id);
       if (!o || o.status !== 'baixado' || !o.dataBaixa || new Date(o.dataBaixa).getTime() > limit) continue;
+      const mes = /^\d{4}-\d{2}/.test(String(o.data || '')) ? String(o.data).slice(0, 7) : String(o.createdAt || new Date().toISOString()).slice(0, 7);
+      const doc = resumo.get(mes) || JSON.parse(JSON.stringify(state.metricas.get(mes) || { mes, marcas: [] }));
+      const nome = String(o.marca || 'SEM MARCA');
+      let linha = doc.marcas.find((m: any) => m.marca === nome);
+      if (!linha) { linha = { marca: nome, vendedor: o.vendedor || '', pedidos: 0, valor: 0, pago: 0 }; doc.marcas.push(linha); }
+      linha.pedidos++; linha.valor = r2(linha.valor + (Number(o.valor) || 0)); linha.pago = r2(linha.pago + (Number(o.valorPago) || 0));
+      if (!linha.vendedor && o.vendedor) linha.vendedor = o.vendedor;
+      resumo.set(mes, doc);
       ops.push({ type: 'delete', col: 'orders', id }, imgDelOp(id));
     }
     const archived = ops.filter((o) => o.col === 'orders').length;
-    if (archived) await commit(ops);
+    if (archived) await commit([...[...resumo.values()].map((d) => ({ type: 'set', col: 'metricas', id: d.mes, data: d }) as WriteOp), ...ops]);
     res.json({ success: true, archived, ignored: ids.length - archived });
   }));
 
@@ -541,7 +635,7 @@ export function createApp(store: Store, opts: AppOptions) {
     const { observacaoBaixa, valorBaixa, tipo } = req.body || {};
     const r = settleOne(cur, { amount: valorBaixa, tipo, por: req.user!, obs: observacaoBaixa });
     const ops: WriteOp[] = [{ type: 'set', col: 'orders', id: cur.id, data: r.updated }, { type: 'set', col: 'ledger', id: r.ledger.id, data: r.ledger }];
-    if (r.total) ops.push(imgDelOp(cur.id));
+    if (r.total) ops.push(...(await holdPhotoOps(cur.id, req.user!)), imgDelOp(cur.id));
     await commit(ops);
     res.json(orderView(r.updated));
   }));
@@ -566,8 +660,10 @@ export function createApp(store: Store, opts: AppOptions) {
       id: uid('est-rec'), orderId: cur.id, tipo: 'estorno', marca: cur.marca, vendedor: cur.vendedor, valorOriginal: cur.valor,
       valorBaixa: -valorEst, valorRestante: cur.valor, dataHora: now, baixadoPor: req.user, observacao: motivo || 'Estorno de baixa realizado',
     };
-    await commit([{ type: 'set', col: 'orders', id: cur.id, data: updated }, { type: 'set', col: 'ledger', id: ledger.id, data: ledger }]);
-    res.json({ success: true, message: `Pedido #${cur.id} reaberto e estornado com sucesso.`, updatedOrder: orderView(updated) });
+    const held = await restoreHeldPhoto(cur.id); // devolve a foto, se a baixa foi há menos de 15 dias
+    if (held.imageUrl) { updated.imageUrl = held.imageUrl; updated.imageUpdatedAt = held.at; }
+    await commit([{ type: 'set', col: 'orders', id: cur.id, data: updated }, { type: 'set', col: 'ledger', id: ledger.id, data: ledger }, ...held.ops]);
+    res.json({ success: true, fotoRecuperada: !!held.imageUrl, message: `Pedido #${cur.id} reaberto e estornado com sucesso.`, updatedOrder: orderView(updated) });
   }));
 
   app.get('/api/baixas/ledger', requireGestao, (_req, res) => {
@@ -626,9 +722,12 @@ export function createApp(store: Store, opts: AppOptions) {
     if (status === 'baixado' && cur.status !== 'baixado') {
       updated.dataBaixa = now; updated.baixadoPor = req.user; updated.observacaoBaixa = observacaoBaixa || 'Baixado via edição';
       updated.valorPago = updated.valor; updated.imageUrl = ''; delete updated.imageUpdatedAt;
-      ops.push(imgDelOp(cur.id));
+      ops.push(...(await holdPhotoOps(cur.id, req.user!)), imgDelOp(cur.id));
     } else if (status === 'em_aberto' && cur.status === 'baixado') {
       delete updated.dataBaixa; delete updated.baixadoPor; delete updated.observacaoBaixa; updated.valorPago = 0;
+      const held = await restoreHeldPhoto(cur.id);
+      if (held.imageUrl) { updated.imageUrl = held.imageUrl; updated.imageUpdatedAt = held.at; }
+      ops.push(...held.ops);
     } else if (observacaoBaixa !== undefined) updated.observacaoBaixa = observacaoBaixa;
     cleanUndefined(updated);
     ops.unshift({ type: 'set', col: 'orders', id: cur.id, data: updated });
@@ -640,7 +739,7 @@ export function createApp(store: Store, opts: AppOptions) {
   app.delete('/api/orders/:id', requireGestao, wrap(async (req, res) => {
     const cur = state.orders.get(req.params.id);
     if (!cur) return res.status(404).json({ error: 'Pedido não encontrado.' });
-    await commit([{ type: 'delete', col: 'orders', id: cur.id }, imgDelOp(cur.id)]);
+    await commit([...(await trashOrderOps(cur, req.user!)), { type: 'delete', col: 'orders', id: cur.id }, imgDelOp(cur.id)]);
     res.json({ success: true, removedOrder: orderView(cur) });
   }));
 
@@ -853,7 +952,7 @@ export function createApp(store: Store, opts: AppOptions) {
       ...cur, situacao: 'PAGO', dataBaixa: now, baixadoPor: req.user, observacaoBaixa: req.body?.observacaoBaixa || 'Baixa realizada', updatedAt: now,
     };
     delete upd.pdfNFUrl; delete upd.pdfNFName; delete upd.pdfBoletoUrl; delete upd.pdfBoletoName;
-    const ops = [...(await pdfDeleteOps(cur.id)), { type: 'set', col: 'boletos', id: cur.id, data: upd } as WriteOp];
+    const ops = [...(await holdPdfOps(cur, req.user!)), ...(await pdfDeleteOps(cur.id)), { type: 'set', col: 'boletos', id: cur.id, data: upd } as WriteOp];
     await commit(ops);
     res.json(boletoView(upd));
   }));
@@ -885,15 +984,137 @@ export function createApp(store: Store, opts: AppOptions) {
     for (const g of dupGroups()) g.copias.forEach((c) => { if (!c.manter) valid.add(c.id); });
     const alvo = [...new Set(ids)].filter((id) => valid.has(id)); // nunca apaga a cópia que fica, nem boleto sem repetição
     const ops: WriteOp[] = [];
-    for (const id of alvo) { ops.push(...(await pdfDeleteOps(id)), { type: 'delete', col: 'boletos', id }); }
+    for (const id of alvo) { ops.push(...(await trashBoletoOps(state.boletos.get(id) as any, req.user!)), ...(await pdfDeleteOps(id)), { type: 'delete', col: 'boletos', id }); }
     if (ops.length) await commit(ops);
     res.json({ removidos: alvo.length, ignorados: ids.length - alvo.length });
   }));
   app.delete('/api/boletos/:id', requireGestao, wrap(async (req, res) => {
     const cur = state.boletos.get(req.params.id);
     if (!cur) return res.status(404).json({ error: 'Boleto não encontrado.' });
-    await commit([...(await pdfDeleteOps(cur.id)), { type: 'delete', col: 'boletos', id: cur.id }]);
-    res.json({ success: true, message: 'Boleto removido com sucesso.' });
+    await commit([...(await trashBoletoOps(cur, req.user!)), ...(await pdfDeleteOps(cur.id)), { type: 'delete', col: 'boletos', id: cur.id }]);
+    res.json({ success: true, message: 'Boleto removido com sucesso. Ele ficou 30 dias na Lixeira, caso precise voltar.' });
+  }));
+
+  /** Desfaz a baixa de um boleto: volta para "em aberto" e devolve os PDFs, se a baixa foi há menos de 15 dias. */
+  app.post('/api/boletos/:id/reabrir', requireGestao, wrap(async (req, res) => {
+    const cur: any = state.boletos.get(req.params.id);
+    if (!cur) return res.status(404).json({ error: 'Boleto não encontrado.' });
+    if (cur.situacao !== 'PAGO') return res.status(409).json({ error: 'Este boleto já está em aberto.' });
+    const now = new Date().toISOString();
+    const upd: any = { ...cur, situacao: 'EM ABERTO', updatedAt: now, reabertoPor: req.user, reabertoEm: now };
+    delete upd.dataBaixa; delete upd.baixadoPor; delete upd.observacaoBaixa;
+    const ops: WriteOp[] = [];
+    const t = `bxb-${cur.id}`;
+    const meta = state.trash.get(t);
+    let pdfsRecuperados = false;
+    if (meta?.pdfs?.length) {
+      const back = await restorePdfOps(cur.id, t);
+      if (back.length) {
+        ops.push(...back);
+        for (const k of meta.pdfs as string[]) {
+          upd[k === 'nf' ? 'pdfNFUrl' : 'pdfBoletoUrl'] = `/api/boletos/${cur.id}/pdf/${k}`;
+          upd[k === 'nf' ? 'pdfNFName' : 'pdfBoletoName'] = meta.nomes?.[k] || (k === 'nf' ? 'Nota_Fiscal.pdf' : 'Boleto.pdf');
+        }
+        pdfsRecuperados = true;
+      }
+      ops.push(...(await trashFileDeleteOps(t)), metaDelOp(t));
+    }
+    cleanUndefined(upd);
+    await commit([{ type: 'set', col: 'boletos', id: cur.id, data: upd }, ...ops]);
+    res.json({ success: true, pdfsRecuperados, boleto: boletoView(upd) });
+  }));
+
+  /* ---------------------- lixeira (tela da gestão) ---------------------- */
+  const trashView = (m: any) => ({
+    id: m.id, tipo: m.tipo, refId: m.refId, titulo: m.titulo, marca: m.marca, valor: m.valor,
+    deletedAt: m.deletedAt, deletedBy: m.deletedBy, expiraEm: m.expiraEm,
+    diasRestantes: Math.max(0, Math.ceil((new Date(m.expiraEm).getTime() - Date.now()) / 86400000)),
+    temFoto: !!m.foto, temPdf: !!m.pdfs?.length,
+  });
+  const lixeiraItens = () => [...state.trash.values()].filter((m) => m.tipo === 'pedido' || m.tipo === 'boleto');
+  app.get('/api/lixeira', requireGestao, (_req, res) => {
+    void purgeLixeira();
+    res.json(lixeiraItens().sort((a, b) => String(b.deletedAt).localeCompare(String(a.deletedAt))).map(trashView));
+  });
+  app.post('/api/lixeira/:id/restaurar', requireGestao, wrap(async (req, res) => {
+    const m = state.trash.get(req.params.id);
+    if (!m || (m.tipo !== 'pedido' && m.tipo !== 'boleto')) return res.status(404).json({ error: 'Item não encontrado na lixeira.' });
+    const now = new Date().toISOString();
+    const limpar = async () => [...(await trashFileDeleteOps(m.id)), metaDelOp(m.id)];
+    if (m.tipo === 'pedido') {
+      if (state.orders.has(m.refId)) return res.status(409).json({ error: 'Já existe um pedido com esse número no sistema.' });
+      const ped: any = { ...m.dados, updatedAt: now };
+      const ops: WriteOp[] = [];
+      const f = m.foto ? await store.get('trashFiles', trashFileId(m.id, 'foto')) : null;
+      if (f?.data && ped.status !== 'baixado') { ped.imageUrl = `/api/orders/${ped.id}/image`; ped.imageUpdatedAt = now; ops.push(imgOp(ped.id, f.data, now)); }
+      else { ped.imageUrl = ''; delete ped.imageUpdatedAt; }
+      cleanUndefined(ped);
+      await commit([{ type: 'set', col: 'orders', id: ped.id, data: ped }, ...ops, ...(await limpar())]);
+      return res.json({ success: true, tipo: 'pedido', message: `Pedido de ${ped.marca} restaurado.` });
+    }
+    if (state.boletos.has(m.refId)) return res.status(409).json({ error: 'Já existe um boleto com esse número no sistema.' });
+    const bol: any = { ...m.dados, updatedAt: now };
+    const back = m.pdfs?.length ? await restorePdfOps(m.refId, m.id) : [];
+    await commit([{ type: 'set', col: 'boletos', id: bol.id, data: cleanUndefined(bol) }, ...back, ...(await limpar())]);
+    res.json({ success: true, tipo: 'boleto', message: `Boleto de ${bol.marca} restaurado.` });
+  }));
+  app.delete('/api/lixeira/:id', requireGestao, wrap(async (req, res) => {
+    const m = state.trash.get(req.params.id);
+    if (!m || (m.tipo !== 'pedido' && m.tipo !== 'boleto')) return res.status(404).json({ error: 'Item não encontrado na lixeira.' });
+    await commit([...(await trashFileDeleteOps(m.id)), metaDelOp(m.id)]);
+    res.json({ success: true });
+  }));
+
+  /* ---------------------- espaço do banco (só o Pedro) ---------------------- */
+  const GIB = 1024 ** 3;
+  const bytesDe = (v: any) => Buffer.byteLength(JSON.stringify(v)) + 40;
+  const soPedro = (req: Request, res: Response) => { if (String(req.user) !== 'Pedro') { res.status(403).json({ error: 'Só o Pedro vê o espaço do banco.' }); return false; } return true; };
+  const armazenamentoView = () => {
+    const ords = state.ordersList(), bols = state.boletosList();
+    const abertos = ords.filter((o) => o.status === 'em_aberto').length;
+    const soma = (v: any[]) => ({ docs: v.length, bytes: v.reduce((a, x) => a + bytesDe(x), 0) });
+    const backups = [...state.backups.values()];
+    const med = state.medicao;
+    const grupos = [
+      { id: 'pedidos', nome: `Pedidos (${abertos} em aberto, ${ords.length - abertos} baixados)`, medido: true, ...soma(ords) },
+      { id: 'boletos', nome: 'Boletos (só o texto)', medido: true, ...soma(bols) },
+      { id: 'baixas', nome: 'Registro de baixas', medido: true, ...soma([...state.ledger.values()]) },
+      { id: 'notificacoes', nome: 'Notificações', medido: true, ...soma([...state.notifications.values()]) },
+      { id: 'backups', nome: `Backups automáticos (${backups.length})`, medido: true, docs: backups.reduce((a, m) => a + (Number(m.chunks) || 0), 0), bytes: backups.reduce((a, m) => a + (Number(m.bytes) || 0), 0) },
+      { id: 'lixeira', nome: 'Lixeira (cadastros)', medido: true, ...soma([...state.trash.values()]) },
+      { id: 'fotos', nome: 'Fotos dos pedidos em aberto', medido: !!med, docs: med?.fotos.docs ?? 0, bytes: med?.fotos.bytes ?? 0 },
+      { id: 'pdfs', nome: 'PDFs dos boletos em aberto', medido: !!med, docs: med?.pdfs.docs ?? 0, bytes: med?.pdfs.bytes ?? 0 },
+      { id: 'lixeiraArquivos', nome: 'Fotos e PDFs guardados (lixeira e desfazer baixa)', medido: !!med, docs: med?.lixeiraArquivos.docs ?? 0, bytes: med?.lixeiraArquivos.bytes ?? 0 },
+    ];
+    const totalBytes = grupos.reduce((a, g) => a + g.bytes, 0);
+    const limite = Date.now() - ARCHIVE_DAYS * 86400000;
+    const arq = ords.filter((o: any) => o.status === 'baixado' && o.dataBaixa && new Date(o.dataBaixa).getTime() < limite);
+    const docsLidosAoLigar = ords.length + bols.length + state.notifications.size + state.users.size + state.ledger.size + state.backups.size + state.trash.size + state.metricas.size + 12;
+    return {
+      medidoEm: med?.medidoEm || null, grupos, totalBytes, limiteBytes: GIB, percentual: (totalBytes / GIB) * 100,
+      leiturasAoLigar: docsLidosAoLigar, limiteLeiturasDia: 50000,
+      arquivaveis: { pedidos: arq.length, bytes: arq.reduce((a, o) => a + bytesDe(o), 0), dias: ARCHIVE_DAYS },
+    };
+  };
+  /** Pedidos já arquivados, resumidos por mês e marca, no formato que a aba Métricas entende (só o Pedro). */
+  app.get('/api/metricas/arquivo', requireGestao, (req, res) => {
+    if (String(req.user) !== 'Pedro') return res.status(403).json({ error: 'Só o Pedro vê as métricas.' });
+    const out: any[] = [];
+    for (const d of state.metricas.values()) for (const m of d.marcas || []) {
+      out.push({ id: `ARQUIVADO-${d.mes}-${m.marca}`, marca: m.marca, vendedor: m.vendedor, data: `${d.mes}-01`, valor: m.valor, valorPago: m.pago, status: 'baixado', qtd: m.pedidos, arquivado: true, createdAt: `${d.mes}-01T12:00:00.000Z` });
+    }
+    res.json(out);
+  });
+  app.get('/api/armazenamento', requireGestao, (req, res) => { if (soPedro(req, res)) res.json(armazenamentoView()); });
+  app.post('/api/armazenamento/medir', requireGestao, wrap(async (req, res) => {
+    if (!soPedro(req, res)) return;
+    await once('medir-espaco', async () => {
+      const [fotos, pdfs, lixeiraArquivos] = await Promise.all([store.measure('orderImages'), store.measure('boletoPdfs'), store.measure('trashFiles')]);
+      const medicao = { medidoEm: new Date().toISOString(), fotos, pdfs, lixeiraArquivos };
+      await store.set('settings', 'armazenamento', { medicao });
+      state.medicao = medicao;
+    });
+    res.json(armazenamentoView());
   }));
 
   app.get('/api/boletos/:id/pdf/:kind', wrap(async (req, res) => {
@@ -979,6 +1200,7 @@ export function createApp(store: Store, opts: AppOptions) {
   /** Faz o backup do dia se ainda não existir um automático de hoje. */
   async function ensureDailyBackup() {
     if (!state.ready) return null;
+    void purgeLixeira().catch(() => {});
     const { dia } = spNow();
     if ([...state.backups.values()].some((m) => m.auto && m.dia === dia)) return null;
     try { return await runBackup('Automático', true); }
@@ -1135,5 +1357,5 @@ export function createApp(store: Store, opts: AppOptions) {
 
   /** Chamada a cada poucos minutos: só lê dentro do horário configurado (pedidos novos entram nas próximas rodadas). */
   const runScheduledPrefetch = async () => { if (dentroDaJanela(state.prefetchConfig)) await runPrefetch(); };
-  return { app, state, aguardarLeituras: () => filaLeitura, ensureDailyBackup, runPrefetch, runScheduledPrefetch };
+  return { app, state, aguardarLeituras: () => filaLeitura, purgeLixeira, ensureDailyBackup, runPrefetch, runScheduledPrefetch };
 }

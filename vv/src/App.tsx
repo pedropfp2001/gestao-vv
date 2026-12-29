@@ -16,6 +16,8 @@ import { SelectBrandsReportModal } from './components/SelectBrandsReportModal';
 import { FinancialSummaryModal } from './components/FinancialSummaryModal';
 import { BrandSellersView } from './components/BrandSellersView';
 import { BackupModal } from './components/BackupModal';
+import { LixeiraModal } from './components/LixeiraModal';
+import { MetricsView } from './components/MetricsView';
 import { NotificationsModal } from './components/NotificationsModal';
 import { BoletosView } from './components/BoletosView';
 import { OpenOrdersReportModal } from './components/OpenOrdersReportModal';
@@ -46,7 +48,7 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 
-type TabId = 'aberto' | 'vendedores' | 'baixas' | 'relatorios' | 'boletos';
+type TabId = 'aberto' | 'vendedores' | 'baixas' | 'relatorios' | 'boletos' | 'metricas';
 
 export default function App() {
   const { isInstalled, isIOS, canInstall, triggerInstall, showIOSModal, setShowIOSModal } = usePWAInstall();
@@ -78,6 +80,7 @@ export default function App() {
 
   const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
   const [isBackupModalOpen, setIsBackupModalOpen] = useState(false);
+  const [isTrashOpen, setIsTrashOpen] = useState(false);
   const [isOpenOrdersReportModalOpen, setIsOpenOrdersReportModalOpen] = useState(false);
   const [selectedImageOrder, setSelectedImageOrder] = useState<Order | null>(null);
   const [selectedSettlementOrder, setSelectedSettlementOrder] = useState<Order | null>(null);
@@ -387,7 +390,7 @@ export default function App() {
   };
 
   const handleEstornoOrder = async (orderId: string, motivo: string) => {
-    const res = await safeFetch<{ success: boolean; updatedOrder: Order }>(`/api/orders/${orderId}/estorno`, {
+    const res = await safeFetch<{ success: boolean; updatedOrder: Order; fotoRecuperada?: boolean }>(`/api/orders/${orderId}/estorno`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ estornadoPor: cu.name, motivo }),
@@ -395,9 +398,23 @@ export default function App() {
     if (res.ok && res.data?.updatedOrder) {
       setOrders((prev) => prev.map((o) => (o.id === orderId ? res.data!.updatedOrder : o)));
       fetchOrders(true);
-      setToastMessage({ message: `✅ Baixa do pedido #${orderId} estornada. (A foto de pedido baixado não é recuperada.)`, type: 'success' });
+      setToastMessage({ message: res.data.fotoRecuperada ? `✅ Baixa estornada e a foto do pedido voltou.` : `✅ Baixa estornada. A foto não voltou, porque a baixa foi há mais de 15 dias.`, type: 'success' });
     } else {
       setToastMessage({ message: `❌ Não foi possível estornar: ${res.error || 'erro no servidor'}`, type: 'error' });
+    }
+  };
+
+  const handleReabrirBoleto = async (b: OverdueBoleto) => {
+    const res = await safeFetch<{ success: boolean; pdfsRecuperados?: boolean }>(`/api/boletos/${b.id}/reabrir`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    if (res.ok) {
+      await fetchBoletos();
+      setToastMessage({ message: res.data?.pdfsRecuperados ? '✅ Boleto reaberto e os PDFs voltaram.' : '✅ Boleto reaberto. Os PDFs não voltaram, porque a baixa foi há mais de 15 dias.', type: 'success' });
+    } else {
+      setToastMessage({ message: `❌ Não foi possível reabrir o boleto: ${res.error || 'erro no servidor'}`, type: 'error' });
     }
   };
 
@@ -586,6 +603,7 @@ export default function App() {
         setActiveTab={setActiveTab}
         onOpenUploadModal={() => setIsUploadModalOpen(true)}
         onOpenBackupModal={() => setIsBackupModalOpen(true)}
+        onOpenTrashModal={() => setIsTrashOpen(true)}
         onSwitchUser={() => setIsLoginModalOpen(true)}
         openOrdersCount={openOrdersCount}
         overdueBoletosCount={overdueBoletosCount}
@@ -1142,6 +1160,7 @@ export default function App() {
             onViewImage={(ord) => setSelectedImageOrder(ord)}
             onEditOrder={(ord) => setSelectedEditOrder(ord)}
             onEstornoOrder={handleEstornoOrder}
+            onReabrirBoleto={handleReabrirBoleto}
           />
         )}
 
@@ -1233,6 +1252,11 @@ export default function App() {
           />
         )}
 
+        {/* Métricas por mês e por cliente (só o Pedro) */}
+        {activeTab === 'metricas' && currentUser.name === 'Pedro' && (
+          <MetricsView orders={safeOrdersList} currentUser={currentUser} />
+        )}
+
       </main>
 
       {/* Footer */}
@@ -1302,6 +1326,10 @@ export default function App() {
         onSave={handleEditOrder}
         onUpdateImage={userCanEdit ? handleUpdateOrderImage : undefined}
       />
+
+      {isTrashOpen && isAdmin && (
+        <LixeiraModal onClose={() => setIsTrashOpen(false)} onChanged={handleBackupImported} />
+      )}
 
       {isBackupModalOpen && isAdmin && (
         <BackupModal

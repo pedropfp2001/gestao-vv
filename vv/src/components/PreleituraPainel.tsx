@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Loader2, Play, Settings2, AlertTriangle, CheckCircle2, BarChart3 } from 'lucide-react';
+import { Loader2, Play, Settings2, AlertTriangle, CheckCircle2, BarChart3, Database } from 'lucide-react';
 import { UsoIAModal } from './UsoIAModal';
+import { ArmazenamentoModal } from './ArmazenamentoModal';
 
 interface Janela { inicio: number; fim: number }
 interface Status {
@@ -20,6 +21,7 @@ export const PreleituraPainel: React.FC<{ completo?: boolean }> = ({ completo = 
   const [cfg, setCfg] = useState<Status['config'] | null>(null);
   const [salvando, setSalvando] = useState(false);
   const [verUso, setVerUso] = useState(false);
+  const [verEspaco, setVerEspaco] = useState(false);
 
   const load = async () => {
     if (document.visibilityState !== 'visible') return;
@@ -85,6 +87,8 @@ export const PreleituraPainel: React.FC<{ completo?: boolean }> = ({ completo = 
 
       {completo && <button onClick={() => setVerUso(true)} className="w-full px-3 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-[11px] font-bold text-slate-700 flex items-center justify-center gap-1.5 cursor-pointer"><BarChart3 className="w-3 h-3" /> Ver uso da IA</button>}
       {completo && verUso && <UsoIAModal onClose={() => setVerUso(false)} />}
+      {completo && <button onClick={() => setVerEspaco(true)} className="w-full px-3 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-[11px] font-bold text-slate-700 flex items-center justify-center gap-1.5 cursor-pointer"><Database className="w-3 h-3" /> Ver espaço do banco</button>}
+      {completo && verEspaco && <ArmazenamentoModal onClose={() => setVerEspaco(false)} />}
 
       {completo && editando && cfg && (
         <div className="pt-2 border-t border-slate-200 space-y-2 text-[11px] text-slate-700">
