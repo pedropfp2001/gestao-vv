@@ -404,6 +404,20 @@ export default function App() {
     }
   };
 
+  const handleDeleteOrder = async (order: Order) => {
+    const nome = order.marca || order.id;
+    const ok = window.confirm(`Excluir o pedido ${order.id} (${nome}, ${formatCurrency(order.valor || 0)})?\n\nEle fica 30 dias na Lixeira, de onde pode ser restaurado.`);
+    if (!ok) return;
+    const res = await safeFetch<{ success: boolean }>(`/api/orders/${order.id}`, { method: 'DELETE' });
+    if (res.ok) {
+      setOrders((prev) => prev.filter((o) => o.id !== order.id));
+      fetchOrders(true);
+      setToastMessage({ message: '🗑️ Pedido enviado para a Lixeira (fica 30 dias).', type: 'success' });
+    } else {
+      setToastMessage({ message: `❌ Não foi possível excluir: ${res.error || 'erro no servidor'}`, type: 'error' });
+    }
+  };
+
   const handleReabrirBoleto = async (b: OverdueBoleto) => {
     const res = await safeFetch<{ success: boolean; pdfsRecuperados?: boolean }>(`/api/boletos/${b.id}/reabrir`, {
       method: 'POST',
@@ -1120,6 +1134,7 @@ export default function App() {
                     onSettleOrderClick={(ord) => setSelectedSettlementOrder(ord)}
                     onUpdateImage={handleUpdateOrderImage}
                     onEditOrder={(ord) => setSelectedEditOrder(ord)}
+                    onDeleteOrder={handleDeleteOrder}
                     isSelected={selectedOrderIds.includes(order.id)}
                     onToggleSelect={handleToggleSelectOrder}
                   />
@@ -1133,6 +1148,7 @@ export default function App() {
                 onSettleOrderClick={(ord) => setSelectedSettlementOrder(ord)}
                 onUpdateImage={handleUpdateOrderImage}
                 onEditOrder={(ord) => setSelectedEditOrder(ord)}
+                    onDeleteOrder={handleDeleteOrder}
                 selectedOrderIds={selectedOrderIds}
                 onToggleSelectOrder={handleToggleSelectOrder}
                 onToggleSelectAll={handleToggleSelectAll}
@@ -1159,6 +1175,7 @@ export default function App() {
             currentUser={currentUser}
             onViewImage={(ord) => setSelectedImageOrder(ord)}
             onEditOrder={(ord) => setSelectedEditOrder(ord)}
+                    onDeleteOrder={handleDeleteOrder}
             onEstornoOrder={handleEstornoOrder}
             onReabrirBoleto={handleReabrirBoleto}
           />

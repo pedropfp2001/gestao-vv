@@ -16,6 +16,7 @@ import {
   Camera,
   Loader2,
   Edit3,
+  Trash2,
   PieChart,
 } from 'lucide-react';
 
@@ -26,6 +27,7 @@ interface OrderCardProps {
   onSettleOrderClick: (order: Order) => void;
   onUpdateImage?: (orderId: string, newImageUrl: string) => Promise<void> | void;
   onEditOrder?: (order: Order) => void;
+  onDeleteOrder?: (order: Order) => void;
   isSelected?: boolean;
   onToggleSelect?: (orderId: string) => void;
 }
@@ -37,6 +39,7 @@ export const OrderCard: React.FC<OrderCardProps> = ({
   onSettleOrderClick,
   onUpdateImage,
   onEditOrder,
+  onDeleteOrder,
   isSelected,
   onToggleSelect,
 }) => {
@@ -151,6 +154,16 @@ export const OrderCard: React.FC<OrderCardProps> = ({
             >
               <Edit3 className="w-3.5 h-3.5 text-blue-600" />
               <span className="text-[11px]">Editar</span>
+            </button>
+          )}
+          {userCanEdit && onDeleteOrder && (
+            <button
+              onClick={() => onDeleteOrder(order)}
+              className="px-2 py-1 hover:bg-red-50 text-red-600 rounded-lg text-xs font-bold flex items-center gap-1 transition-colors border border-red-200/60"
+              title="Excluir pedido (vai para a Lixeira)"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span className="text-[11px]">Excluir</span>
             </button>
           )}
         </div>

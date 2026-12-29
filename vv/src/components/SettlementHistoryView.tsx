@@ -10,6 +10,7 @@ import {
   Download,
   Building,
   Edit3,
+  Trash2,
   Users,
   ChevronDown,
   ChevronUp,
@@ -32,6 +33,7 @@ interface SettlementHistoryViewProps {
   currentUser: User;
   onViewImage: (order: Order) => void;
   onEditOrder?: (order: Order) => void;
+  onDeleteOrder?: (order: Order) => void;
   onEstornoOrder?: (orderId: string, motivo: string) => Promise<void> | void;
   onReabrirBoleto?: (boleto: OverdueBoleto) => Promise<void> | void;
 }
@@ -66,6 +68,7 @@ export const SettlementHistoryView: React.FC<SettlementHistoryViewProps> = ({
   currentUser,
   onViewImage,
   onEditOrder,
+  onDeleteOrder,
   onEstornoOrder,
   onReabrirBoleto,
 }) => {
@@ -562,6 +565,16 @@ export const SettlementHistoryView: React.FC<SettlementHistoryViewProps> = ({
                                   </button>
                                 )}
 
+                                {canUserEdit(currentUser) && onDeleteOrder && (
+                                  <button
+                                    onClick={() => onDeleteOrder(item.rawOrder!)}
+                                    className="px-3 py-1.5 bg-red-50 hover:bg-red-100 text-red-600 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors border border-red-200/60"
+                                    title="Excluir pedido (vai para a Lixeira)"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" /> Excluir
+                                  </button>
+                                )}
+
                                 {canUserEdit(currentUser) && onEstornoOrder && (
                                   <button
                                     onClick={() => {
@@ -700,6 +713,16 @@ export const SettlementHistoryView: React.FC<SettlementHistoryViewProps> = ({
                         title="Editar dados deste pedido"
                       >
                         <Edit3 className="w-3.5 h-3.5 text-blue-600" /> Editar
+                      </button>
+                    )}
+
+                    {canUserEdit(currentUser) && onDeleteOrder && item.rawOrder && (
+                      <button
+                        onClick={() => onDeleteOrder(item.rawOrder!)}
+                        className="px-2.5 py-1.5 bg-red-50 hover:bg-red-100 text-red-600 rounded-lg text-xs font-bold flex items-center gap-1 transition-colors"
+                        title="Excluir pedido (vai para a Lixeira)"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" /> Excluir
                       </button>
                     )}
 

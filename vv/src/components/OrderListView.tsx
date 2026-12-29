@@ -9,6 +9,7 @@ import {
   Share2,
   CheckCircle2,
   Edit3,
+  Trash2,
   Camera,
   Loader2,
   PieChart,
@@ -22,6 +23,7 @@ interface OrderListViewProps {
   onSettleOrderClick: (order: Order) => void;
   onUpdateImage?: (orderId: string, newImageUrl: string) => Promise<void> | void;
   onEditOrder?: (order: Order) => void;
+  onDeleteOrder?: (order: Order) => void;
   selectedOrderIds?: string[];
   onToggleSelectOrder?: (orderId: string) => void;
   onToggleSelectAll?: () => void;
@@ -34,6 +36,7 @@ export const OrderListView: React.FC<OrderListViewProps> = ({
   onSettleOrderClick,
   onUpdateImage,
   onEditOrder,
+  onDeleteOrder,
   selectedOrderIds = [],
   onToggleSelectOrder,
   onToggleSelectAll,
@@ -225,6 +228,16 @@ export const OrderListView: React.FC<OrderListViewProps> = ({
                     title="Editar Pedido"
                   >
                     <Edit3 className="w-4 h-4 text-blue-600" />
+                  </button>
+                )}
+
+                {userCanEdit && onDeleteOrder && (
+                  <button
+                    onClick={() => onDeleteOrder(order)}
+                    className="p-2 bg-red-50 active:bg-red-100 text-red-600 rounded-xl text-xs font-bold border border-red-200/60"
+                    title="Excluir pedido (vai para a Lixeira)"
+                  >
+                    <Trash2 className="w-4 h-4" />
                   </button>
                 )}
 
@@ -435,6 +448,16 @@ export const OrderListView: React.FC<OrderListViewProps> = ({
                             title="Editar Pedido"
                           >
                             <Edit3 className="w-4 h-4 text-blue-600" />
+                          </button>
+                        )}
+
+                        {userCanEdit && onDeleteOrder && (
+                          <button
+                            onClick={() => onDeleteOrder(order)}
+                            className="p-1.5 bg-red-50 hover:bg-red-100 text-red-600 rounded-lg text-xs font-bold transition-colors border border-red-200/60"
+                            title="Excluir pedido (vai para a Lixeira)"
+                          >
+                            <Trash2 className="w-4 h-4" />
                           </button>
                         )}
 
